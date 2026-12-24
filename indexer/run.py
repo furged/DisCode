@@ -4,7 +4,14 @@ from walker import walk_repo
 from chunker import chunk_file
 from embedder import embed_chunks
 from storage import get_connection, init_db, replace_chunks
-from repo_source import resolve_repo_source, cleanup_temp_dir, RepoFetchError
+from repo_source import resolve_repo_source_with_meta, parse_github_url, cleanup_temp_dir, RepoFetchError
+
+
+def _repo_id(source):
+    parsed = parse_github_url(source)
+    if parsed:
+        return f"{parsed[0]}/{parsed[1]}"
+    return os.path.basename(os.path.normpath(os.path.abspath(source))) or source
 
 
 def main():
@@ -13,10 +20,11 @@ def main():
         sys.exit(1)
 
     source = sys.argv[1]
+    repo_id = _repo_id(source)
     repo_path = None
     try:
         try:
-            repo_path = resolve_repo_source(source)
+            repo_path, ref = resolve_repo_source_with_meta(source)
         except RepoFetchError as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
@@ -32,6 +40,9 @@ def main():
         for f in files:
             try:
                 chunks = chunk_file(f["file_path"])
+                rel_path = f["relative_path"].replace("\\", "/")
+                for c in chunks:
+                    c["file_path"] = rel_path
                 all_chunks.extend(chunks)
             except Exception as e:
                 print(f"Skipping {f['relative_path']}: {e}", file=sys.stderr)
@@ -50,10 +61,10 @@ def main():
         conn = get_connection()
         try:
             init_db(conn)
-            replace_chunks(conn, embedded_chunks)
+            replace_chunks(conn, embedded_chunks, repo=repo_id, ref=ref)
         finally:
             conn.close()
-        print(f"Saved {len(embedded_chunks)} chunks to codebase.db")
+        print(f"Saved {len(embedded_chunks)} chunks for {repo_id} to codebase.db")
     finally:
         cleanup_temp_dir(repo_path)
 

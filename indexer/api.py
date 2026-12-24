@@ -1,12 +1,12 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
-from storage import get_connection, init_db, replace_chunks, has_indexed_chunks
+from storage import get_connection, init_db, replace_chunks, has_indexed_chunks, list_repos, remove_repo
 from retriever import retrieve, synthesize_answer, condense_question, RetrievalError
 from walker import walk_repo_report
 from chunker import chunk_file
 from embedder import embed_chunks
-from repo_source import resolve_repo_source, cleanup_temp_dir, RepoFetchError
+from repo_source import resolve_repo_source_with_meta, parse_github_url, cleanup_temp_dir, RepoFetchError
 import os
 import sys
 import threading
@@ -68,13 +68,11 @@ class LastIndexInfo(BaseModel):
 
 
 def _short_source_label(source):
-    """Turns a path or GitHub URL into a short display name, e.g.
-    'owner/repo' for a GitHub link or the last folder name for a local path."""
-    from repo_source import GITHUB_URL_RE
-    match = GITHUB_URL_RE.match(source.strip())
-    if match:
-        return f"{match.group('owner')}/{match.group('repo')}"
-    return os.path.basename(os.path.normpath(source)) or source
+    parsed = parse_github_url(source)
+    if parsed:
+        owner, repo, _, _ = parsed
+        return f"{owner}/{repo}"
+    return os.path.basename(os.path.normpath(os.path.abspath(source))) or source
 
 
 def _run_indexing_job(job_id, source):
@@ -98,7 +96,7 @@ def _run_indexing_job(job_id, source):
     try:
         set_status(status="fetching")
         try:
-            repo_path = resolve_repo_source(source)
+            repo_path, ref = resolve_repo_source_with_meta(source)
         except RepoFetchError as e:
             raise ValueError(str(e))
 
@@ -116,7 +114,11 @@ def _run_indexing_job(job_id, source):
         all_chunks = []
         for f in files:
             try:
-                all_chunks.extend(chunk_file(f["file_path"]))
+                chunks = chunk_file(f["file_path"])
+                rel_path = f["relative_path"].replace("\\", "/")
+                for c in chunks:
+                    c["file_path"] = rel_path
+                all_chunks.extend(chunks)
             except Exception as e:
                 print(f"Skipping chunking for {f['relative_path']}: {e}", file=sys.stderr)
         if not all_chunks:
@@ -136,7 +138,7 @@ def _run_indexing_job(job_id, source):
         conn = get_connection()
         try:
             init_db(conn)
-            replace_chunks(conn, embedded_chunks)
+            replace_chunks(conn, embedded_chunks, repo=label, ref=ref)
         finally:
             conn.close()
 
@@ -216,6 +218,7 @@ class HistoryTurn(BaseModel):
 class SearchRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=MAX_QUESTION_LENGTH)
     history: list[HistoryTurn] = Field(default_factory=list, max_length=20)
+    repo: str | None = None
 
     @field_validator("question")
     @classmethod
@@ -234,6 +237,7 @@ class CodeChunkResult(BaseModel):
     start_line: int
     end_line: int
     distance: float
+    repo: str = ""
 
 
 class SearchResponse(BaseModel):
@@ -257,7 +261,7 @@ def search(request: SearchRequest) -> SearchResponse:
     try:
         if not has_indexed_chunks(conn):
             raise HTTPException(status_code=409, detail="Nothing is indexed yet")
-        outcome = retrieve(conn, standalone, top_k=3)
+        outcome = retrieve(conn, standalone, top_k=3, repo=request.repo)
     except RetrievalError as e:
         raise HTTPException(status_code=503, detail=str(e))
     finally:
@@ -273,6 +277,27 @@ def search(request: SearchRequest) -> SearchResponse:
         final_query=outcome["final_query"],
         standalone_question=standalone if standalone != request.question else None,
     )
+
+
+@app.get("/api/repos")
+def get_repos():
+    conn = get_connection()
+    try:
+        return list_repos(conn)
+    finally:
+        conn.close()
+
+
+@app.delete("/api/repos/{repo:path}")
+def delete_repo(repo: str):
+    conn = get_connection()
+    try:
+        deleted = remove_repo(conn, repo)
+    finally:
+        conn.close()
+    if deleted == 0:
+        raise HTTPException(status_code=404, detail=f"Repo '{repo}' not found")
+    return {"removed": repo, "deleted_chunks": deleted}
 
 
 @app.get("/health")

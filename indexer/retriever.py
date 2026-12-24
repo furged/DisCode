@@ -178,44 +178,29 @@ Answer:"""
         return None
 
 
-def retrieve(conn, question, top_k=5):
+def retrieve(conn, question, top_k=5, repo=None):
     """
     Given a plain-text question, finds the most relevant code chunks.
-    If the first search comes back weak (nothing close enough in meaning),
-    automatically rewrites the query and tries again once.
-
-    Returns a dict with the results AND whether self-correction happened,
-    so the UI can show that to the user later.
-
-    Raises RetrievalError if the initial embedding call fails outright
-    (there's nothing useful to return at that point) - callers (e.g. the
-    API layer) should catch this and return a clean error to the user
-    instead of a raw 500.
+    If the first search comes back weak, rewrites the query and retries once.
     """
     query_embedding = embed_query(question)  # raises RetrievalError on failure
-    results = search_similar_chunks(conn, query_embedding, top_k=top_k)
+    results = search_similar_chunks(conn, query_embedding, top_k=top_k, repo=repo)
 
     was_corrected = False
     used_query = question
 
-    # Check if even the BEST result is too far away to be a real match.
-    # (Also handles the empty-database case: no results at all counts
-    # as "weak" and triggers a retry, which will also come back empty -
-    # that's fine, the function still returns cleanly with results: [].)
     if not results or results[0]["distance"] > DISTANCE_THRESHOLD:
         rewritten = rewrite_query(question)
-        if rewritten != question:  # rewrite_query only differs on success
+        if rewritten != question:
             try:
                 rewritten_embedding = embed_query(rewritten)
-                retried_results = search_similar_chunks(conn, rewritten_embedding, top_k=top_k)
+                retried_results = search_similar_chunks(conn, rewritten_embedding, top_k=top_k, repo=repo)
 
-                # Only actually use the retry if it's genuinely better than the first attempt
                 if retried_results and (not results or retried_results[0]["distance"] < results[0]["distance"]):
                     results = retried_results
                     was_corrected = True
                     used_query = rewritten
             except RetrievalError as e:
-                # The original (weak) results are still better than nothing.
                 print(f"Self-correction retry failed, keeping original results: {e}", file=sys.stderr)
 
     return {

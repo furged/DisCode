@@ -70,7 +70,7 @@ def test_search_with_history_returns_standalone_question(tmp_path, monkeypatch):
     monkeypatch.setattr(
         api,
         "retrieve",
-        lambda c, q, top_k=3: {
+        lambda c, q, top_k=3, repo=None: {
             "results": [
                 {
                     "type": "function",
