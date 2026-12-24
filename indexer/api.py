@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 from storage import get_connection, init_db, replace_chunks
 from retriever import retrieve, synthesize_answer, RetrievalError
-from walker import walk_repo
+from walker import walk_repo_report
 from chunker import chunk_file
 from embedder import embed_chunks
 from repo_source import resolve_repo_source, RepoFetchError
@@ -52,6 +52,8 @@ class IndexJobStatus(BaseModel):
     processed: int = 0
     current_name: str | None = None
     failed: list[str] = []
+    skipped_count: int = 0
+    skipped: list[str] = []
     error: str | None = None
     source_label: str | None = None  # short human-readable name of what's being indexed
 
@@ -101,7 +103,11 @@ def _run_indexing_job(job_id, source):
             raise ValueError(f"Not a valid directory: {repo_path}")
 
         set_status(status="walking")
-        files = walk_repo(repo_path)
+        files, skipped = walk_repo_report(repo_path)
+        set_status(
+            skipped_count=len(skipped),
+            skipped=[f"{s['relative_path']} ({s['reason']})" for s in skipped[:10]],
+        )
 
         set_status(status="chunking")
         all_chunks = []
@@ -162,8 +168,9 @@ def start_indexing(request: IndexRequest):
     job_id = str(uuid.uuid4())
     with _index_jobs_lock:
         _index_jobs[job_id] = {"status": "queued", "total": 0, "processed": 0,
-                                "current_name": None, "failed": [], "error": None,
-                                "source_label": None}
+                                "current_name": None, "failed": [],
+                                "skipped_count": 0, "skipped": [],
+                                "error": None, "source_label": None}
 
     thread = threading.Thread(target=_run_indexing_job, args=(job_id, source), daemon=True)
     thread.start()
