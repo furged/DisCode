@@ -1,5 +1,4 @@
-from embedder import client, EmbeddingError, MAX_RETRIES, RETRY_BACKOFF_SECONDS
-from google.genai import errors as genai_errors
+from embedder import client, EmbeddingError, MAX_RETRIES, RETRY_BACKOFF_SECONDS, TRANSIENT_ERRORS
 from storage import search_similar_chunks
 import sys
 import time
@@ -31,11 +30,7 @@ def embed_query(question):
                 contents=question,
             )
             return result.embeddings[0].values
-        except genai_errors.APIError as e:
-            last_error = e
-            if attempt < MAX_RETRIES:
-                time.sleep(RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)))
-        except (ConnectionError, TimeoutError) as e:
+        except TRANSIENT_ERRORS as e:
             last_error = e
             if attempt < MAX_RETRIES:
                 time.sleep(RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)))
@@ -67,8 +62,12 @@ Original question: {original_question}"""
             model="gemini-2.5-flash",
             contents=prompt,
         )
-        return response.text.strip()
-    except genai_errors.APIError as e:
+        text = (response.text or "").strip()
+        return text or original_question
+    except TRANSIENT_ERRORS as e:
+        print(f"Query rewrite failed, using original question instead: {e}", file=sys.stderr)
+        return original_question
+    except Exception as e:
         print(f"Query rewrite failed, using original question instead: {e}", file=sys.stderr)
         return original_question
 
@@ -122,8 +121,12 @@ Answer:"""
             model="gemini-2.5-flash",
             contents=prompt,
         )
-        return response.text.strip()
-    except genai_errors.APIError as e:
+        text = (response.text or "").strip()
+        return text or None
+    except TRANSIENT_ERRORS as e:
+        print(f"Answer synthesis failed, falling back to raw results only: {e}", file=sys.stderr)
+        return None
+    except Exception as e:
         print(f"Answer synthesis failed, falling back to raw results only: {e}", file=sys.stderr)
         return None
 

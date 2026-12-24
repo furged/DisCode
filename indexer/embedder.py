@@ -1,5 +1,6 @@
 import os
 import time
+import httpx
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors as genai_errors
@@ -14,6 +15,7 @@ client = genai.Client(api_key=api_key)
 
 MAX_RETRIES = 3
 RETRY_BACKOFF_SECONDS = 2  # doubles each retry: 2s, 4s, 8s
+TRANSIENT_ERRORS = (genai_errors.APIError, httpx.HTTPError, OSError)
 
 
 class EmbeddingError(Exception):
@@ -34,18 +36,11 @@ def _embed_with_retry(text):
                 contents=text,
             )
             return result.embeddings[0].values
-        except genai_errors.APIError as e:
+        except TRANSIENT_ERRORS as e:
             last_error = e
             if attempt < MAX_RETRIES:
                 wait = RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1))
                 print(f"Embedding call failed ({e}), retrying in {wait}s "
-                      f"(attempt {attempt}/{MAX_RETRIES})...")
-                time.sleep(wait)
-        except (ConnectionError, TimeoutError) as e:
-            last_error = e
-            if attempt < MAX_RETRIES:
-                wait = RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1))
-                print(f"Network error ({e}), retrying in {wait}s "
                       f"(attempt {attempt}/{MAX_RETRIES})...")
                 time.sleep(wait)
 
