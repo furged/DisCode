@@ -15,6 +15,7 @@ client = genai.Client(api_key=api_key)
 
 MAX_RETRIES = 3
 RETRY_BACKOFF_SECONDS = 2  # doubles each retry: 2s, 4s, 8s
+MAX_EMBED_CHARS = 6000
 TRANSIENT_ERRORS = (genai_errors.APIError, httpx.HTTPError, OSError)
 
 
@@ -49,12 +50,9 @@ def _embed_with_retry(text):
 
 def embed_chunk(chunk):
     """
-    Takes one code chunk (a dict from chunker.py) and returns the same
-    chunk with an added "embedding" field — a list of numbers representing
-    the meaning of that code.
-    Raises EmbeddingError if the API call fails after retries.
+    Clips embedded text to MAX_EMBED_CHARS while preserving full chunk["code"].
     """
-    chunk["embedding"] = _embed_with_retry(chunk["code"])
+    chunk["embedding"] = _embed_with_retry(chunk["code"][:MAX_EMBED_CHARS])
     return chunk
 
 

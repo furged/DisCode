@@ -8,6 +8,7 @@ from chunker import chunk_file
 from embedder import embed_chunks
 from repo_source import resolve_repo_source, RepoFetchError
 import os
+import sys
 import threading
 import time
 import uuid
@@ -112,7 +113,10 @@ def _run_indexing_job(job_id, source):
         set_status(status="chunking")
         all_chunks = []
         for f in files:
-            all_chunks.extend(chunk_file(f["file_path"]))
+            try:
+                all_chunks.extend(chunk_file(f["file_path"]))
+            except Exception as e:
+                print(f"Skipping chunking for {f['relative_path']}: {e}", file=sys.stderr)
         if not all_chunks:
             raise ValueError("No indexable chunks found in repository")
         set_status(total=len(all_chunks))

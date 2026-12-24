@@ -17,8 +17,11 @@ def main():
 
     all_chunks = []
     for f in files:
-        chunks = chunk_file(f["file_path"])
-        all_chunks.extend(chunks)
+        try:
+            chunks = chunk_file(f["file_path"])
+            all_chunks.extend(chunks)
+        except Exception as e:
+            print(f"Skipping {f['relative_path']}: {e}", file=sys.stderr)
 
     print(f"Extracted {len(all_chunks)} code chunks")
     if not all_chunks:

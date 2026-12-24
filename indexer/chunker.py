@@ -36,6 +36,22 @@ EXTENSION_TO_LANGUAGE = {
 
 DOC_EXTENSIONS = {".md", ".mdx", ".markdown"}
 DOC_MAX_CHARS = 2000
+CLASS_SPLIT_THRESHOLD = 3500
+CLASS_HEADER_MAX_CHARS = 1500
+MODULE_CHUNK_MAX_CHARS = 2500
+MODULE_CHUNK_MAX_COUNT = 4
+MODULE_CHUNK_MIN_CHARS = 60
+
+LANGUAGE_METHOD_TYPES = {
+    "javascript": {"method_definition"},
+    "typescript": {"method_definition"},
+    "tsx": {"method_definition"},
+    "python": {"function_definition"},
+    "java": {"method_declaration", "constructor_declaration"},
+    "ruby": {"method", "singleton_method"},
+    "cpp": {"function_definition"},
+}
+
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
@@ -140,15 +156,179 @@ def _extract_name(node):
     return "anonymous"
 
 
-def _make_chunk(node, chunk_type, name, file_path):
+def _is_standalone_comment_line(line):
+    stripped = line.strip()
+    if not stripped:
+        return False
+    return (
+        stripped.startswith("//")
+        or stripped.startswith("#")
+        or (stripped.startswith("/*") and stripped.endswith("*/"))
+    )
+
+
+def _leading_comment_start(source_lines, start_line):
+    """Walks upward from start_line (1-based) to include standalone comment lines."""
+    idx = start_line - 2  # 0-based index of line directly above start_line
+    while idx >= 0:
+        stripped = source_lines[idx].strip()
+        if not stripped:
+            break
+        if _is_standalone_comment_line(source_lines[idx]):
+            idx -= 1
+            continue
+        if stripped.endswith("*/"):
+            block_idx = idx
+            found_open = False
+            while block_idx >= 0:
+                b_stripped = source_lines[block_idx].strip()
+                if "/*" in b_stripped:
+                    if b_stripped.startswith("/*"):
+                        found_open = True
+                    break
+                block_idx -= 1
+            if found_open:
+                idx = block_idx - 1
+                continue
+        break
+    return idx + 2  # convert back to 1-based line number
+
+
+def _make_chunk(node, chunk_type, name, file_path, source_lines=None):
+    start_line = node.start_point[0] + 1
+    end_line = node.end_point[0] + 1
+    code = node.text.decode("utf-8", errors="replace")
+
+    if source_lines is not None:
+        new_start = _leading_comment_start(source_lines, start_line)
+        if new_start < start_line:
+            comment_prefix = "\n".join(source_lines[new_start - 1 : start_line - 1])
+            code = f"{comment_prefix}\n{code}"
+            start_line = new_start
+
     return {
         "type": chunk_type,
         "name": name,
-        "code": node.text.decode("utf-8"),
-        "start_line": node.start_point[0] + 1,  # tree-sitter counts lines from 0
-        "end_line": node.end_point[0] + 1,
+        "code": code,
+        "start_line": start_line,
+        "end_line": end_line,
         "file_path": file_path,
     }
+
+
+def _find_method_nodes(node, method_types):
+    found = []
+    for child in node.children:
+        if child.type in method_types:
+            found.append(child)
+        else:
+            found.extend(_find_method_nodes(child, method_types))
+    return found
+
+
+def _split_large_class(outer_node, class_node, class_name, file_path, language, source_lines):
+    full_chunk = _make_chunk(outer_node, "class", class_name, file_path, source_lines)
+    if len(full_chunk["code"]) <= CLASS_SPLIT_THRESHOLD:
+        return [full_chunk]
+
+    method_types = LANGUAGE_METHOD_TYPES.get(language, set())
+    method_nodes = _find_method_nodes(class_node, method_types) if method_types else []
+    if not method_nodes:
+        return [full_chunk]
+
+    method_chunks = []
+    for m_node in method_nodes:
+        m_name = _extract_name(m_node)
+        method_chunks.append(
+            _make_chunk(m_node, "method", f"{class_name}.{m_name}", file_path, source_lines)
+        )
+
+    first_method_start = min(m["start_line"] for m in method_chunks)
+    header_start = full_chunk["start_line"]
+    header_end = max(header_start, first_method_start - 1)
+    header_lines = source_lines[header_start - 1 : header_end]
+    header_code = "\n".join(header_lines).strip()
+
+    chunks = []
+    if header_code:
+        if len(header_code) > CLASS_HEADER_MAX_CHARS:
+            header_code = header_code[:CLASS_HEADER_MAX_CHARS]
+        chunks.append({
+            "type": "class",
+            "name": class_name,
+            "code": header_code,
+            "start_line": header_start,
+            "end_line": header_end,
+            "file_path": file_path,
+        })
+    chunks.extend(method_chunks)
+    return chunks
+
+
+def _extract_module_chunks(source_lines, covered_lines, file_path):
+    runs = []
+    current_run = []
+    for idx, line in enumerate(source_lines):
+        line_no = idx + 1
+        if line_no in covered_lines:
+            if current_run:
+                runs.append(current_run)
+                current_run = []
+        else:
+            current_run.append((line_no, line))
+    if current_run:
+        runs.append(current_run)
+
+    module_chunks = []
+    base_name = os.path.basename(file_path)
+
+    for run in runs:
+        # Trim leading/trailing blank lines from the run
+        while run and not run[0][1].strip():
+            run.pop(0)
+        while run and not run[-1][1].strip():
+            run.pop()
+        if not run:
+            continue
+
+        part = []
+        part_len = 0
+        for line_no, text in run:
+            add_len = len(text) + (1 if part else 0)
+            if part and part_len + add_len > MODULE_CHUNK_MAX_CHARS:
+                code = "\n".join(t for _, t in part).strip()
+                if len(code) >= MODULE_CHUNK_MIN_CHARS:
+                    module_chunks.append({
+                        "type": "module",
+                        "name": base_name,
+                        "code": code,
+                        "start_line": part[0][0],
+                        "end_line": part[-1][0],
+                        "file_path": file_path,
+                    })
+                    if len(module_chunks) >= MODULE_CHUNK_MAX_COUNT:
+                        return module_chunks
+                part = [(line_no, text)]
+                part_len = len(text)
+            else:
+                part.append((line_no, text))
+                part_len += add_len
+
+        if part:
+            code = "\n".join(t for _, t in part).strip()
+            if len(code) >= MODULE_CHUNK_MIN_CHARS:
+                module_chunks.append({
+                    "type": "module",
+                    "name": base_name,
+                    "code": code,
+                    "start_line": part[0][0],
+                    "end_line": part[-1][0],
+                    "file_path": file_path,
+                })
+                if len(module_chunks) >= MODULE_CHUNK_MAX_COUNT:
+                    return module_chunks
+
+    return module_chunks
 
 
 def _chunk_markdown(source_code, file_path):
@@ -306,35 +486,55 @@ def chunk_file(file_path):
 
     parser = _get_parser_for(language)
 
-    # tree-sitter works on raw bytes, not Python strings, so we encode it first.
+    source_lines = source_code.splitlines()
     source_bytes = source_code.encode("utf-8")
     tree = parser.parse(source_bytes)
 
     chunks = []
+    covered_lines = set()
 
-    # "node" here means one piece of the parsed code structure (e.g. one function),
-    # not Node.js the runtime.
+    def record_chunks(new_chunks, span_start=None, span_end=None):
+        chunks.extend(new_chunks)
+        if span_start is not None and span_end is not None:
+            covered_lines.update(range(span_start, span_end + 1))
+        else:
+            for c in new_chunks:
+                covered_lines.update(range(c["start_line"], c["end_line"] + 1))
+
     def visit(node):
+        if node.type in ("decorated_definition", "export_statement"):
+            for child in node.children:
+                if child.type in container_types:
+                    label = NODE_TYPE_LABELS.get(child.type, child.type)
+                    name = _extract_name(child)
+                    if label == "class":
+                        new_chunks = _split_large_class(node, child, name, file_path, language, source_lines)
+                        span_start = new_chunks[0]["start_line"]
+                        span_end = node.end_point[0] + 1
+                        record_chunks(new_chunks, span_start, span_end)
+                    else:
+                        c = _make_chunk(node, label, name, file_path, source_lines)
+                        record_chunks([c])
+                    return
+
         if node.type in container_types:
             label = NODE_TYPE_LABELS.get(node.type, node.type)
-            chunks.append(_make_chunk(node, label, _extract_name(node), file_path))
-            return  # don't look inside — already captured as one whole unit
+            name = _extract_name(node)
+            if label == "class":
+                new_chunks = _split_large_class(node, node, name, file_path, language, source_lines)
+                span_start = new_chunks[0]["start_line"]
+                span_end = node.end_point[0] + 1
+                record_chunks(new_chunks, span_start, span_end)
+            else:
+                c = _make_chunk(node, label, name, file_path, source_lines)
+                record_chunks([c])
+            return
 
-        # Arrow functions assigned to a variable, e.g.
-        #   const increaseSpeed = (ball) => { ... }
-        #   export const Button = () => { ... }
-        # JS/TS-only: extremely common (especially React) and not a
-        # named declaration type the way function_declaration is.
         if supports_arrow_functions and node.type == "variable_declarator":
             value_node = node.child_by_field_name("value")
             if value_node is not None and value_node.type in ("arrow_function", "function"):
                 name_node = node.child_by_field_name("name")
                 name = name_node.text.decode("utf-8") if name_node else "anonymous"
-                # Use the enclosing declaration's span (not just the arrow
-                # function's) so the chunk includes "const foo = " for
-                # readability, and "export" if present.
-                # Tree shape: [export_statement ->] (lexical_declaration | variable_declaration)
-                #   -> variable_declarator (this node)
                 target = node
                 declaration = node.parent
                 if declaration is not None and declaration.type in (
@@ -343,12 +543,13 @@ def chunk_file(file_path):
                     target = declaration
                     if declaration.parent is not None and declaration.parent.type == "export_statement":
                         target = declaration.parent
-                chunks.append(_make_chunk(target, "function", name, file_path))
-            return  # don't recurse into the arrow function body looking for nested chunks
+                c = _make_chunk(target, "function", name, file_path, source_lines)
+                record_chunks([c])
+            return
 
-        # keep looking through children for more functions/classes
         for child in node.children:
             visit(child)
 
     visit(tree.root_node)
+    chunks.extend(_extract_module_chunks(source_lines, covered_lines, file_path))
     return chunks
