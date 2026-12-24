@@ -125,6 +125,7 @@ def test_module_chunks_and_embed_clipping(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(embedder, "client", mock_client)
     embedder.embed_chunk(chunk)
-    sent_text = mock_client.models.embed_content.call_args.kwargs["contents"]
+    sent = mock_client.models.embed_content.call_args.kwargs["contents"]
+    sent_text = sent[0] if isinstance(sent, list) else sent
     assert len(sent_text) == 6000
     assert len(chunk["code"]) == 7000
