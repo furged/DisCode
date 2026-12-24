@@ -1,12 +1,11 @@
 import os
-from chunker import EXTENSION_TO_LANGUAGE
+from chunker import EXTENSION_TO_LANGUAGE, DOC_EXTENSIONS
 
 SKIP_DIRS = {
     "node_modules", ".git", "dist", "build", ".next", "coverage",
     "target", "__pycache__", ".venv", "venv", "vendor", "bin", "obj",
 }
 
-DOC_EXTENSIONS = {".md", ".mdx", ".markdown"}
 SUPPORTED_EXTENSIONS = {ext.lower() for ext in EXTENSION_TO_LANGUAGE.keys()} | DOC_EXTENSIONS
 
 MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024  # 2MB

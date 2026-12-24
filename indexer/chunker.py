@@ -1,4 +1,5 @@
 import os
+import re
 from tree_sitter_languages import get_parser
 
 # --- Language support -------------------------------------------------
@@ -32,6 +33,11 @@ EXTENSION_TO_LANGUAGE = {
     ".hpp": "cpp",
     ".hh": "cpp",
 }
+
+DOC_EXTENSIONS = {".md", ".mdx", ".markdown"}
+DOC_MAX_CHARS = 2000
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 # Node types that should become one whole chunk in each language, i.e.
 # "don't look inside this, treat it as one unit". Verified against real
@@ -145,6 +151,135 @@ def _make_chunk(node, chunk_type, name, file_path):
     }
 
 
+def _chunk_markdown(source_code, file_path):
+    lines = source_code.splitlines()
+    if not lines:
+        return []
+
+    idx = 0
+    # Skip YAML front matter at top of file.
+    if lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() in ("---", "..."):
+                idx = i + 1
+                break
+
+    sections = []
+    heading_stack = []
+    current_heading_path = os.path.basename(file_path)
+    current_body_lines = []  # list of (1-based line_no, text)
+    fence_char = None
+    fence_len = 0
+
+    def flush_section():
+        # Skip sections with no non-whitespace body.
+        if not any(text.strip() for _, text in current_body_lines):
+            return
+        sections.append((current_heading_path, list(current_body_lines)))
+
+    while idx < len(lines):
+        line = lines[idx]
+        line_no = idx + 1
+        stripped = line.strip()
+
+        fence_match = _FENCE_RE.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if fence_char is None:
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and stripped == marker:
+                fence_char = None
+                fence_len = 0
+            current_body_lines.append((line_no, line))
+            idx += 1
+            continue
+
+        if fence_char is None:
+            heading_match = _HEADING_RE.match(line)
+            if heading_match:
+                flush_section()
+                level = len(heading_match.group(1))
+                title = heading_match.group(2).strip()
+                while heading_stack and heading_stack[-1][0] >= level:
+                    heading_stack.pop()
+                heading_stack.append((level, title))
+                current_heading_path = " > ".join(t for _, t in heading_stack)
+                current_body_lines = []
+                idx += 1
+                continue
+
+        current_body_lines.append((line_no, line))
+        idx += 1
+
+    flush_section()
+
+    chunks = []
+    for heading_path, body_lines in sections:
+        # Group body into blocks separated by blank lines outside fences.
+        blocks = []
+        block = []
+        in_fence_char = None
+        in_fence_len = 0
+
+        for line_no, text in body_lines:
+            fm = _FENCE_RE.match(text)
+            if fm:
+                marker = fm.group(1)
+                if in_fence_char is None:
+                    in_fence_char = marker[0]
+                    in_fence_len = len(marker)
+                elif marker[0] == in_fence_char and len(marker) >= in_fence_len and text.strip() == marker:
+                    in_fence_char = None
+                    in_fence_len = 0
+
+            if in_fence_char is None and not text.strip():
+                if block:
+                    blocks.append(block)
+                    block = []
+            else:
+                block.append((line_no, text))
+
+        if block:
+            blocks.append(block)
+
+        if not blocks:
+            continue
+
+        # Pack blocks into chunks <= DOC_MAX_CHARS, never splitting a block/fence.
+        prefix = f"{heading_path}\n\n" if " > " in heading_path else f"# {heading_path}\n\n"
+        part_blocks = []
+        part_len = len(prefix)
+
+        def emit_part(pb):
+            start_l = pb[0][0][0]
+            end_l = pb[-1][-1][0]
+            body_text = "\n\n".join("\n".join(t for _, t in b) for b in pb)
+            chunks.append({
+                "type": "doc",
+                "name": heading_path,
+                "code": f"{prefix}{body_text}",
+                "start_line": start_l,
+                "end_line": end_l,
+                "file_path": file_path,
+            })
+
+        for b in blocks:
+            b_text_len = sum(len(t) + 1 for _, t in b) + 2
+            if part_blocks and part_len + b_text_len > DOC_MAX_CHARS:
+                emit_part(part_blocks)
+                part_blocks = [b]
+                part_len = len(prefix) + b_text_len
+            else:
+                part_blocks.append(b)
+                part_len += b_text_len
+
+        if part_blocks:
+            emit_part(part_blocks)
+
+    return chunks
+
+
 def chunk_file(file_path):
     """
     Parses one file's code and pulls out each function/class (or the
@@ -158,15 +293,18 @@ def chunk_file(file_path):
     EXTENSION_TO_LANGUAGE before indexing a file if they need to know
     ahead of time whether it's actually supported.
     """
-    ext = os.path.splitext(file_path)[1]
+    ext = os.path.splitext(file_path)[1].lower()
+    with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+        source_code = f.read()
+
+    if ext in DOC_EXTENSIONS:
+        return _chunk_markdown(source_code, file_path)
+
     language = EXTENSION_TO_LANGUAGE.get(ext, "javascript")
     container_types = LANGUAGE_CONTAINER_TYPES.get(language, set())
     supports_arrow_functions = language in LANGUAGES_WITH_ARROW_FUNCTIONS
 
     parser = _get_parser_for(language)
-
-    with open(file_path, "r", encoding="utf-8") as f:
-        source_code = f.read()
 
     # tree-sitter works on raw bytes, not Python strings, so we encode it first.
     source_bytes = source_code.encode("utf-8")

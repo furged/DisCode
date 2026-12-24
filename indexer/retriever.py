@@ -97,7 +97,7 @@ def synthesize_answer(question, results):
         )
 
     prompt = f"""You are explaining a codebase to a developer who just asked a question about it.
-Below are code chunks retrieved via semantic search that are likely relevant.
+Below are code and documentation chunks retrieved via semantic search that are likely relevant.
 Write a short, direct explanation (2-4 sentences) of how the code answers
 their question, referencing specific function/class names. If the
 retrieved code only partially answers it, say so honestly instead of
