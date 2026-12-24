@@ -147,3 +147,12 @@ def search_similar_chunks(conn, query_embedding, top_k=5):
             "distance": row[6],  # lower distance = more similar
         })
     return results
+
+
+def has_indexed_chunks(conn):
+    """Returns True if the chunks table exists and has at least one row."""
+    try:
+        row = conn.execute("SELECT 1 FROM chunks LIMIT 1").fetchone()
+        return row is not None
+    except sqlite3.OperationalError:
+        return False

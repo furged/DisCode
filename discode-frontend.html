@@ -484,7 +484,8 @@ header .name{display:flex;align-items:center;gap:10px;font-weight:600;letter-spa
       case "done": {
         const okCount = job.total - job.failed.length;
         const failedNote = job.failed.length ? `, ${job.failed.length} failed` : "";
-        return `Indexed ${okCount}/${job.total} chunks${failedNote}`;
+        const skippedNote = job.skipped_count ? `, ${job.skipped_count} files skipped` : "";
+        return `Indexed ${okCount}/${job.total} chunks${failedNote}${skippedNote}`;
       }
       case "error": return `Indexing failed: ${job.error}`;
       default: return job.status;
@@ -567,18 +568,27 @@ header .name{display:flex;align-items:center;gap:10px;font-weight:600;letter-spa
     sendBtn.disabled = true;
     sendBtn.textContent = "…";
 
-    const history = loadHistory();
+    const earlier = loadHistory();
     let turn = { question };
 
     try {
       const res = await fetch(`${API_URL}/api/search`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({
+          question,
+          history: earlier
+            .filter(t => !t.error && t.answer)
+            .slice(-6)
+            .map(t => ({ question: t.question, answer: t.answer })),
+        }),
       });
 
       if (!res.ok) {
-        if (res.status === 422) {
+        const body = await res.json().catch(() => ({}));
+        if (body.detail) {
+          turn.error = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+        } else if (res.status === 422) {
           turn.error = "Question rejected — try rephrasing (empty or too long?)";
         } else if (res.status === 503) {
           turn.error = "Search backend is unavailable right now — try again shortly";
@@ -593,8 +603,8 @@ header .name{display:flex;align-items:center;gap:10px;font-weight:600;letter-spa
       turn.error = "Couldn't reach the backend — is api.py running on port 8000?";
     }
 
-    history.push(turn);
-    saveHistory(history);
+    earlier.push(turn);
+    saveHistory(earlier);
 
     try {
       renderAll();

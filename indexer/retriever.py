@@ -73,16 +73,59 @@ Original question: {original_question}"""
 
 
 MAX_CODE_CHARS_PER_CHUNK = 2000  # keep the synthesis prompt from ballooning on huge functions
+MAX_HISTORY_TURNS = 6
+MAX_HISTORY_ANSWER_CHARS = 1200
 
 
-def synthesize_answer(question, results):
+def _format_history(history):
+    if not history:
+        return ""
+    lines = []
+    for turn in history[-MAX_HISTORY_TURNS:]:
+        q = turn["question"] if isinstance(turn, dict) else turn.question
+        a = (turn["answer"] if isinstance(turn, dict) else turn.answer) or ""
+        if len(a) > MAX_HISTORY_ANSWER_CHARS:
+            a = a[:MAX_HISTORY_ANSWER_CHARS] + "..."
+        lines.append(f"User: {q}\nAssistant: {a}")
+    return "\n\n".join(lines)
+
+
+def condense_question(question, history=None):
+    """Rewrites a follow-up question into a standalone search query using recent history."""
+    if not history:
+        return question
+
+    history_text = _format_history(history)
+    prompt = f"""Given the conversation history and a follow-up question, rewrite the follow-up into a standalone search query that includes any needed context (such as function, class, or file names). Reply with ONLY the standalone question, nothing else.
+
+Conversation history:
+{history_text}
+
+Follow-up question: {question}
+
+Standalone question:"""
+
+    try:
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+        )
+        condensed = (response.text or "").strip()
+        if not condensed or len(condensed) > 500:
+            return question
+        return condensed
+    except TRANSIENT_ERRORS as e:
+        print(f"Question condense failed, using original question: {e}", file=sys.stderr)
+        return question
+    except Exception as e:
+        print(f"Question condense failed, using original question: {e}", file=sys.stderr)
+        return question
+
+
+def synthesize_answer(question, results, history=None):
     """
     Turns raw retrieved code chunks into an actual written answer to the
-    user's question, instead of making them read grep-style output
-    themselves. This is a separate, best-effort step on top of retrieve()
-    - if it fails (LLM outage, etc), the caller should still have the raw
-    results to fall back on, so this never raises: it returns None on
-    failure instead of blowing up a search that otherwise worked fine.
+    user's question. Never raises: returns None on failure.
     """
     if not results:
         return None
@@ -96,6 +139,10 @@ def synthesize_answer(question, results):
             f"[{i}] {r['type']} {r['name']} ({r['file_path']}:{r['start_line']}-{r['end_line']})\n{code}"
         )
 
+    history_block = ""
+    if history:
+        history_block = f"\nRecent conversation:\n{_format_history(history)}\n"
+
     prompt = f"""You are explaining a codebase to a developer who just asked a question about it.
 Below are code and documentation chunks retrieved via semantic search that are likely relevant.
 Write a short, direct explanation (2-4 sentences) of how the code answers
@@ -108,7 +155,7 @@ Write in plain prose only - this renders as plain text in a terminal-style
 UI, so do NOT use markdown formatting of any kind: no **bold**, no
 numbered or bulleted lists, no headers, no backtick code spans. Just
 normal sentences, the way you'd explain it out loud to a coworker.
-
+{history_block}
 Question: {question}
 
 Retrieved code:

@@ -1,8 +1,8 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
-from storage import get_connection, init_db, replace_chunks
-from retriever import retrieve, synthesize_answer, RetrievalError
+from storage import get_connection, init_db, replace_chunks, has_indexed_chunks
+from retriever import retrieve, synthesize_answer, condense_question, RetrievalError
 from walker import walk_repo_report
 from chunker import chunk_file
 from embedder import embed_chunks
@@ -199,8 +199,14 @@ def get_status():
         return _last_index_info
 
 
+class HistoryTurn(BaseModel):
+    question: str = Field(..., min_length=1, max_length=MAX_QUESTION_LENGTH)
+    answer: str = Field(..., max_length=20000)
+
+
 class SearchRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=MAX_QUESTION_LENGTH)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=20)
 
     @field_validator("question")
     @classmethod
@@ -226,32 +232,29 @@ class SearchResponse(BaseModel):
     results: list[CodeChunkResult]
     was_corrected: bool
     final_query: str
+    standalone_question: str | None = None
 
 
 @app.post("/api/search")
 def search(request: SearchRequest) -> SearchResponse:
     """
     Search the codebase for code relevant to a natural-language question,
-    and synthesize an actual written answer from the retrieved code
-    instead of just handing back raw chunks for the user to read themselves.
+    and synthesize an actual written answer from the retrieved code.
     """
-    # Create a fresh connection for this request — SQLite connections
-    # can't be shared across threads, so this is safer than trying to
-    # reuse one connection.
+    history_dicts = [{"question": t.question, "answer": t.answer} for t in request.history]
+    standalone = condense_question(request.question, history_dicts)
+
     conn = get_connection()
     try:
-        outcome = retrieve(conn, request.question, top_k=3)
+        if not has_indexed_chunks(conn):
+            raise HTTPException(status_code=409, detail="Nothing is indexed yet")
+        outcome = retrieve(conn, standalone, top_k=3)
     except RetrievalError as e:
-        # The embedding API is down/exhausted retries — tell the client
-        # cleanly instead of leaking a raw 500 + stack trace.
         raise HTTPException(status_code=503, detail=str(e))
     finally:
         conn.close()
 
-    # Best-effort: if synthesis fails, the raw results are still useful,
-    # so this never turns a working search into a 503.
-    answer = synthesize_answer(request.question, outcome["results"])
-
+    answer = synthesize_answer(request.question, outcome["results"], history=history_dicts)
     results = [CodeChunkResult(**r) for r in outcome["results"]]
 
     return SearchResponse(
@@ -259,6 +262,7 @@ def search(request: SearchRequest) -> SearchResponse:
         results=results,
         was_corrected=outcome["was_corrected"],
         final_query=outcome["final_query"],
+        standalone_question=standalone if standalone != request.question else None,
     )
 
 
