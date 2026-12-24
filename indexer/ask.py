@@ -9,9 +9,11 @@ def main():
         sys.exit(1)
 
     question = sys.argv[1]
-    conn = get_connection("codebase.db")
-
-    outcome = retrieve(conn, question, top_k=3)
+    conn = get_connection()
+    try:
+        outcome = retrieve(conn, question, top_k=3)
+    finally:
+        conn.close()
 
     print(f"\nQuestion: {question}")
     if outcome["was_corrected"]:

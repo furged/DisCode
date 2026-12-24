@@ -1,6 +1,7 @@
 from embedder import client, EmbeddingError, MAX_RETRIES, RETRY_BACKOFF_SECONDS
 from google.genai import errors as genai_errors
 from storage import search_similar_chunks
+import sys
 import time
 
 # If the closest match's distance is above this number, we consider the
@@ -68,7 +69,7 @@ Original question: {original_question}"""
         )
         return response.text.strip()
     except genai_errors.APIError as e:
-        print(f"Query rewrite failed, using original question instead: {e}")
+        print(f"Query rewrite failed, using original question instead: {e}", file=sys.stderr)
         return original_question
 
 
@@ -123,7 +124,7 @@ Answer:"""
         )
         return response.text.strip()
     except genai_errors.APIError as e:
-        print(f"Answer synthesis failed, falling back to raw results only: {e}")
+        print(f"Answer synthesis failed, falling back to raw results only: {e}", file=sys.stderr)
         return None
 
 
@@ -165,7 +166,7 @@ def retrieve(conn, question, top_k=5):
                     used_query = rewritten
             except RetrievalError as e:
                 # The original (weak) results are still better than nothing.
-                print(f"Self-correction retry failed, keeping original results: {e}")
+                print(f"Self-correction retry failed, keeping original results: {e}", file=sys.stderr)
 
     return {
         "results": results,

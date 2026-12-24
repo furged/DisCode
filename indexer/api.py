@@ -117,7 +117,7 @@ def _run_indexing_job(job_id, source):
         embedded_chunks, failed_chunks = embed_chunks(all_chunks, on_progress=on_progress)
 
         set_status(status="saving")
-        conn = get_connection("codebase.db")
+        conn = get_connection()
         try:
             init_db(conn)
             clear_chunks(conn)  # re-indexing replaces, not stacks on, the last run
@@ -225,7 +225,7 @@ def search(request: SearchRequest) -> SearchResponse:
     # Create a fresh connection for this request — SQLite connections
     # can't be shared across threads, so this is safer than trying to
     # reuse one connection.
-    conn = get_connection("codebase.db")
+    conn = get_connection()
     try:
         outcome = retrieve(conn, request.question, top_k=3)
     except RetrievalError as e:

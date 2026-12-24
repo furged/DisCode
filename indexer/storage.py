@@ -1,11 +1,13 @@
+import os
 import sqlite3
 import json
 import sqlite_vec
 
 EMBEDDING_SIZE = 3072
+DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codebase.db")
 
 
-def get_connection(db_path="codebase.db"):
+def get_connection(db_path=DB_PATH):
     """
     Opens a connection to our SQLite database file and loads the sqlite-vec
     extension, which adds the ability to search by embedding similarity.

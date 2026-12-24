@@ -25,10 +25,13 @@ def main():
     embedded_chunks, failed_chunks = embed_chunks(all_chunks)
     print(f"Embedded {len(embedded_chunks)} chunks successfully")
 
-    conn = get_connection("codebase.db")
-    init_db(conn)
-    clear_chunks(conn)  # re-indexing should replace, not stack on top of, the last run
-    save_chunks(conn, embedded_chunks)
+    conn = get_connection()
+    try:
+        init_db(conn)
+        clear_chunks(conn)  # re-indexing should replace, not stack on top of, the last run
+        save_chunks(conn, embedded_chunks)
+    finally:
+        conn.close()
     print(f"Saved {len(embedded_chunks)} chunks to codebase.db")
 
 
