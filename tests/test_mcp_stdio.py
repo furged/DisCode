@@ -16,7 +16,7 @@ def _run_stdio_session(db_path, cwd_dir, actions_fn):
         f"storage.DB_PATH = {db_path!r}\n"
         "storage.get_connection.__defaults__ = (storage.DB_PATH,)\n"
         "retriever.embed_query = lambda q: [0.1] * storage.EMBEDDING_SIZE\n"
-        "embedder._embed_with_retry = lambda text: [0.1] * storage.EMBEDDING_SIZE\n"
+        "embedder._embed_batch_with_retry = lambda texts: [[0.1] * storage.EMBEDDING_SIZE for _ in texts]\n"
         "server.server.run(transport='stdio')\n"
     )
 
