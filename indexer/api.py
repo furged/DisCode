@@ -35,6 +35,7 @@ MAX_QUESTION_LENGTH = 500  # generous for a search question; guards against abus
 # random job_id so the frontend can poll GET /api/index/{job_id}.
 _index_jobs = {}
 _index_jobs_lock = threading.Lock()
+_active_index_lock = threading.Lock()
 
 # Tracks the most recently *successfully* completed index, so the frontend
 # can show "indexed: <repo>, N chunks" on page load without needing to have
@@ -153,6 +154,7 @@ def _run_indexing_job(job_id, source):
         set_status(status="error", error=str(e))
     finally:
         cleanup_temp_dir(repo_path)
+        _active_index_lock.release()
 
 
 @app.post("/api/index")
@@ -166,6 +168,9 @@ def start_indexing(request: IndexRequest):
     the background job itself (see _run_indexing_job) so both cases behave
     consistently - reported through polling, not an instant 400.
     """
+    if not _active_index_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="An indexing job is already running")
+
     source = request.repo_path.strip()
 
     job_id = str(uuid.uuid4())
@@ -175,8 +180,12 @@ def start_indexing(request: IndexRequest):
                                 "skipped_count": 0, "skipped": [],
                                 "error": None, "source_label": None}
 
-    thread = threading.Thread(target=_run_indexing_job, args=(job_id, source), daemon=True)
-    thread.start()
+    try:
+        thread = threading.Thread(target=_run_indexing_job, args=(job_id, source), daemon=True)
+        thread.start()
+    except Exception:
+        _active_index_lock.release()
+        raise
 
     return {"job_id": job_id}
 
