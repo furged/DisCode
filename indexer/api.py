@@ -6,7 +6,7 @@ from retriever import retrieve, synthesize_answer, RetrievalError
 from walker import walk_repo_report
 from chunker import chunk_file
 from embedder import embed_chunks
-from repo_source import resolve_repo_source, RepoFetchError
+from repo_source import resolve_repo_source, cleanup_temp_dir, RepoFetchError
 import os
 import sys
 import threading
@@ -92,16 +92,17 @@ def _run_indexing_job(job_id, source):
 
     label = _short_source_label(source)
     set_status(source_label=label)
+    repo_path = None
 
     try:
         set_status(status="fetching")
         try:
             repo_path = resolve_repo_source(source)
         except RepoFetchError as e:
-            raise ValueError(str(e))  # caught below, becomes a clean "error" status
+            raise ValueError(str(e))
 
         if not os.path.isdir(repo_path):
-            raise ValueError(f"Not a valid directory: {repo_path}")
+            raise ValueError(f"'{source}' isn't a folder and isn't a GitHub link")
 
         set_status(status="walking")
         files, skipped = walk_repo_report(repo_path)
@@ -149,11 +150,9 @@ def _run_indexing_job(job_id, source):
             )
 
     except Exception as e:
-        # Broad on purpose: this runs in a background thread with nothing
-        # else watching it, so an uncaught exception here would otherwise
-        # just vanish - the job would sit at "embedding" forever with no
-        # way for the frontend to know it died.
         set_status(status="error", error=str(e))
+    finally:
+        cleanup_temp_dir(repo_path)
 
 
 @app.post("/api/index")
