@@ -100,14 +100,29 @@ python run.py /path/to/some/repo    # index a local folder
 python ask.py "how does the ball bounce"   # ask a question
 ```
 
-### Option C — MCP server (Claude Desktop, etc.)
+### Option C - MCP server (Claude Desktop, etc.)
 
 ```bash
 cd indexer
 python server.py
 ```
 
-Point your MCP client at this process over stdio to expose the `search_codebase` tool.
+Point your MCP client at this process over stdio to expose `index_repo`, `search_codebase`, and `list_indexed_repos`.
+
+Example `claude_desktop_config.json` snippet:
+
+```json
+{
+  "mcpServers": {
+    "discode": {
+      "command": "C:\\Users\\chiya\\OneDrive\\Desktop\\MyProjects\\DisCode\\venv\\Scripts\\python.exe",
+      "args": [
+        "C:\\Users\\chiya\\OneDrive\\Desktop\\MyProjects\\DisCode\\indexer\\server.py"
+      ]
+    }
+  }
+}
+```
 
 ### API reference
 

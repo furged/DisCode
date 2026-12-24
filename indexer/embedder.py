@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 import httpx
 from dotenv import load_dotenv
@@ -42,7 +43,7 @@ def _embed_with_retry(text):
             if attempt < MAX_RETRIES:
                 wait = RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1))
                 print(f"Embedding call failed ({e}), retrying in {wait}s "
-                      f"(attempt {attempt}/{MAX_RETRIES})...")
+                      f"(attempt {attempt}/{MAX_RETRIES})...", file=sys.stderr)
                 time.sleep(wait)
 
     raise EmbeddingError(f"Failed to embed text after {MAX_RETRIES} attempts: {last_error}")
@@ -71,17 +72,17 @@ def embed_chunks(chunks, on_progress=None):
     embedded = []
     failed = []
     for i, chunk in enumerate(chunks, start=1):
-        print(f"Embedding {i}/{len(chunks)}: {chunk['name']} ({chunk['type']})")
+        print(f"Embedding {i}/{len(chunks)}: {chunk['name']} ({chunk['type']})", file=sys.stderr)
         try:
             embedded.append(embed_chunk(chunk))
         except EmbeddingError as e:
-            print(f"  Skipping {chunk['name']}: {e}")
+            print(f"  Skipping {chunk['name']}: {e}", file=sys.stderr)
             failed.append(chunk["name"])
         if on_progress:
             on_progress(i, len(chunks), chunk["name"])
         time.sleep(0.5)  # small pause to be gentle on free-tier rate limits
 
     if failed:
-        print(f"\n{len(failed)} chunk(s) failed to embed and were skipped: {', '.join(failed)}")
+        print(f"\n{len(failed)} chunk(s) failed to embed and were skipped: {', '.join(failed)}", file=sys.stderr)
 
     return embedded, failed

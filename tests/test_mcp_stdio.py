@@ -1,7 +1,6 @@
 import asyncio
 import os
 import sys
-import tempfile
 
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -9,14 +8,15 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 INDEXER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "indexer"))
 
 
-def _run_stdio_search(db_path, cwd_dir, question="how does foo work"):
+def _run_stdio_session(db_path, cwd_dir, actions_fn):
     wrapper_code = (
         "import sys\n"
         f"sys.path.insert(0, {INDEXER_DIR!r})\n"
-        "import storage, retriever, server\n"
+        "import storage, retriever, embedder, server\n"
         f"storage.DB_PATH = {db_path!r}\n"
         "storage.get_connection.__defaults__ = (storage.DB_PATH,)\n"
         "retriever.embed_query = lambda q: [0.1] * storage.EMBEDDING_SIZE\n"
+        "embedder._embed_with_retry = lambda text: [0.1] * storage.EMBEDDING_SIZE\n"
         "server.server.run(transport='stdio')\n"
     )
 
@@ -30,7 +30,7 @@ def _run_stdio_search(db_path, cwd_dir, question="how does foo work"):
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                return await session.call_tool("search_codebase", {"question": question})
+                return await actions_fn(session)
 
     return asyncio.run(_call())
 
@@ -40,41 +40,45 @@ def test_mcp_stdio_missing_tables_from_different_cwd(tmp_path):
     other_cwd = str(tmp_path / "other_cwd")
     os.makedirs(other_cwd, exist_ok=True)
 
-    result = _run_stdio_search(db_path, other_cwd)
+    async def _act(session):
+        return await session.call_tool("search_codebase", {"question": "how does foo work"})
+
+    result = _run_stdio_session(db_path, other_cwd, _act)
     assert result.is_error is False
     text = "".join(c.text for c in result.content if hasattr(c, "text"))
     assert "nothing is indexed" in text.lower()
 
 
-def test_mcp_stdio_search_from_different_cwd(tmp_path):
-    import storage
-
+def test_mcp_stdio_index_list_and_search_from_different_cwd(tmp_path):
     db_path = str(tmp_path / "populated.db")
     other_cwd = str(tmp_path / "other_cwd")
+    repo_dir = tmp_path / "sample_repo"
+    repo_dir.mkdir()
+    (repo_dir / "app.py").write_text("def foo():\n    return 42\n", encoding="utf-8")
     os.makedirs(other_cwd, exist_ok=True)
 
-    conn = storage.get_connection(db_path)
-    try:
-        storage.init_db(conn)
-        storage.save_chunks(
-            conn,
-            [
-                {
-                    "type": "function",
-                    "name": "foo",
-                    "code": "def foo():\n    return 42",
-                    "start_line": 1,
-                    "end_line": 2,
-                    "file_path": "app.py",
-                    "embedding": [0.1] * storage.EMBEDDING_SIZE,
-                }
-            ],
+    async def _act(session):
+        idx_res = await session.call_tool("index_repo", {"source": str(repo_dir)})
+        list_res = await session.call_tool("list_indexed_repos", {})
+        search_res = await session.call_tool(
+            "search_codebase",
+            {"question": "what does foo return", "repo": "sample_repo", "top_k": 2},
         )
-    finally:
-        conn.close()
+        return idx_res, list_res, search_res
 
-    result = _run_stdio_search(db_path, other_cwd, question="what does foo return")
-    assert result.is_error is False
-    text = "".join(c.text for c in result.content if hasattr(c, "text"))
-    assert "foo" in text
-    assert "def foo():" in text
+    idx_res, list_res, search_res = _run_stdio_session(db_path, other_cwd, _act)
+
+    assert idx_res.is_error is False
+    idx_text = "".join(c.text for c in idx_res.content if hasattr(c, "text"))
+    assert "Done indexing sample_repo" in idx_text
+
+    assert list_res.is_error is False
+    list_text = "".join(c.text for c in list_res.content if hasattr(c, "text"))
+    assert "sample_repo:" in list_text
+    assert "1 chunks" in list_text
+
+    assert search_res.is_error is False
+    search_text = "".join(c.text for c in search_res.content if hasattr(c, "text"))
+    assert "[sample_repo]" in search_text
+    assert "app.py" in search_text
+    assert "def foo():" in search_text
