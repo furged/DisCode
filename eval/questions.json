@@ -1,0 +1,134 @@
+[
+  {
+    "repo": "Pong-game",
+    "question": "how does the ball speed increase during a rally",
+    "expected_files": ["script.js"],
+    "expected_names": ["increaseSpeed", "update"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "how is the round reset after someone scores",
+    "expected_files": ["script.js"],
+    "expected_names": ["resetRound", "resetBallSpeed"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "how are win conditions and game end handled",
+    "expected_files": ["script.js"],
+    "expected_names": ["checkWinCondition", "handleGameEnd"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "how do touch controls work on mobile devices",
+    "expected_files": ["script.js", "README.md"],
+    "expected_names": ["handleTouchStart", "handleTouchMove", "handleTouchEnd", "isMobile", "Mobile layout notes"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "how does the canvas draw the paddles and ball",
+    "expected_files": ["script.js"],
+    "expected_names": ["draw"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "how do you pause or restart the game",
+    "expected_files": ["script.js"],
+    "expected_names": ["togglePause", "restartGame"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "how are paddles moved in the python turtle version",
+    "expected_files": ["pong1.py"],
+    "expected_names": ["paddle_a_up", "paddle_a_down", "paddle_b_up", "paddle_b_down"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "what does the python pong game loop do",
+    "expected_files": ["pong1.py"],
+    "expected_names": ["game_loop"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "how does the bot AI decide where to move",
+    "expected_files": ["README.md", "script.js"],
+    "expected_names": ["Bot AI", "update"]
+  },
+  {
+    "repo": "Pong-game",
+    "question": "how is collision detection documented for pong",
+    "expected_files": ["README.md"],
+    "expected_names": ["Collision detection"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how does tree-sitter parse different programming languages into chunks",
+    "expected_files": ["indexer/chunker.py"],
+    "expected_names": ["chunk_file", "_extract_name"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how are markdown documentation files split into sections",
+    "expected_files": ["indexer/chunker.py"],
+    "expected_names": ["_chunk_markdown"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how does the file walker skip minified or generated files",
+    "expected_files": ["indexer/walker.py"],
+    "expected_names": ["walk_repo_report", "_check_code_content", "_check_generated_name"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how are embeddings batched and retried on transient errors",
+    "expected_files": ["indexer/embedder.py"],
+    "expected_names": ["embed_chunks", "_embed_batch_with_retry"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how does sqlite-vec store and search vector embeddings",
+    "expected_files": ["indexer/storage.py"],
+    "expected_names": ["search_similar_chunks", "replace_chunks", "init_db"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how does self-correcting retrieval rewrite weak queries",
+    "expected_files": ["indexer/retriever.py"],
+    "expected_names": ["retrieve", "rewrite_query"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how are follow-up questions condensed using chat history",
+    "expected_files": ["indexer/retriever.py"],
+    "expected_names": ["condense_question", "_format_history"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how are GitHub repository URLs parsed and downloaded without git",
+    "expected_files": ["indexer/repo_source.py"],
+    "expected_names": ["parse_github_url", "resolve_repo_source_with_meta", "_download_zip"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how does the FastAPI server enforce one indexing job at a time",
+    "expected_files": ["indexer/api.py"],
+    "expected_names": ["start_indexing", "_run_indexing_job"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "what MCP tools does the stdio server expose",
+    "expected_files": ["indexer/server.py"],
+    "expected_names": ["index_repo", "search_codebase", "list_indexed_repos"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "how do you configure Claude Desktop for DisCode",
+    "expected_files": ["README.md"],
+    "expected_names": ["Option C - MCP server (Claude Desktop, etc.)"]
+  },
+  {
+    "repo": "DisCode",
+    "question": "why is Python 3.12 required instead of newer Python versions",
+    "expected_files": ["README.md"],
+    "expected_names": ["Setup"]
+  }
+]
