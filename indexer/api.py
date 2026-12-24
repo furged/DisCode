@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
-from storage import get_connection, init_db, clear_chunks, save_chunks
+from storage import get_connection, init_db, replace_chunks
 from retriever import retrieve, synthesize_answer, RetrievalError
 from walker import walk_repo
 from chunker import chunk_file
@@ -107,6 +107,8 @@ def _run_indexing_job(job_id, source):
         all_chunks = []
         for f in files:
             all_chunks.extend(chunk_file(f["file_path"]))
+        if not all_chunks:
+            raise ValueError("No indexable chunks found in repository")
         set_status(total=len(all_chunks))
 
         set_status(status="embedding")
@@ -115,13 +117,14 @@ def _run_indexing_job(job_id, source):
             set_status(processed=processed, total=total, current_name=name)
 
         embedded_chunks, failed_chunks = embed_chunks(all_chunks, on_progress=on_progress)
+        if not embedded_chunks:
+            raise ValueError("Failed to embed any chunks; existing index was left untouched")
 
         set_status(status="saving")
         conn = get_connection()
         try:
             init_db(conn)
-            clear_chunks(conn)  # re-indexing replaces, not stacks on, the last run
-            save_chunks(conn, embedded_chunks)
+            replace_chunks(conn, embedded_chunks)
         finally:
             conn.close()
 

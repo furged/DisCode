@@ -73,6 +73,11 @@ def save_chunks(conn, chunks):
     each one) into the database - both the readable info and the vector
     for similarity search.
     """
+    _insert_chunks(conn, chunks)
+    conn.commit()
+
+
+def _insert_chunks(conn, chunks):
     for chunk in chunks:
         cursor = conn.execute(
             """
@@ -90,14 +95,23 @@ def save_chunks(conn, chunks):
         )
         chunk_id = cursor.lastrowid
 
-        # sqlite-vec wants the embedding as a JSON array string
         embedding_json = json.dumps(chunk["embedding"])
         conn.execute(
             "INSERT INTO chunk_vectors (chunk_id, embedding) VALUES (?, ?)",
             (chunk_id, embedding_json),
         )
 
-    conn.commit()
+
+def replace_chunks(conn, chunks):
+    """Replaces all chunks in a single transaction, rolling back on any error."""
+    try:
+        conn.execute("DELETE FROM chunk_vectors")
+        conn.execute("DELETE FROM chunks")
+        _insert_chunks(conn, chunks)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def search_similar_chunks(conn, query_embedding, top_k=5):
